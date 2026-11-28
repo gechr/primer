@@ -171,6 +171,7 @@ func New(cfg Config) Model {
 	for i, spec := range cfg.Fields {
 		f := field{spec: spec}
 		if len(spec.Options) > 0 {
+			f.spec.Multiline = false
 			// A cycle field carries no text widget: its value is the selected
 			// option, seeded from Initial (or the first option when Initial
 			// names none). initialSel pins the opening selection so dirty()
@@ -523,21 +524,51 @@ func (m *Model) Body() string {
 	return b.String()
 }
 
-// Foot is the form's pinned chrome: any form-level error above the hint (or
-// submitting, or discard-confirm) row. It must stay visible however the body
-// scrolls - it carries the submit/cancel/confirm affordances - so an owner
-// renders it outside the scroll viewport.
+// FooterHint describes a displayed shortcut. When Enabled, passing its Key to
+// [key.Replay] and then [Model.Update] runs the same action as the keyboard.
+type FooterHint struct {
+	key.Hint
+
+	Enabled bool
+}
+
+// Footer returns the styled message above the shortcuts and the shortcuts in
+// display order. A submitting form shows just its status message. Direction
+// pairs are legends, and shortcuts stay visible while a discard decision is
+// pending. Before activating a previously displayed hint, check that the full
+// [FooterHint] still appears and is enabled. Enter can change from next to
+// submit or insert when focus or suggestions change.
+func (m *Model) Footer() (string, []FooterHint) {
+	message, labels := m.footerContent()
+	hints := make([]FooterHint, len(labels))
+	for i, hint := range labels {
+		enabled := !m.confirming
+		switch hint.Key {
+		case key.ArrowsVertical, key.ArrowsLeftRight:
+			enabled = false
+		case key.CtrlE:
+			enabled = enabled && m.fields[m.focus].spec.Multiline
+		}
+		hints[i] = FooterHint{Hint: hint, Enabled: enabled}
+	}
+	return message, hints
+}
+
+// Foot renders the pinned footer as text, including the status or error and
+// the styled shortcut row. Use [Model.Footer] to lay those parts out separately.
 func (m *Model) Foot() string {
-	if !m.Active() {
-		return ""
+	message, hints := m.footerContent()
+	if len(hints) == 0 {
+		return message
 	}
-	var b strings.Builder
-	if m.formErr != "" {
-		b.WriteString(m.styles.Error.Render(m.formErr))
-		b.WriteString("\n")
+	row := key.Renderer{
+		Styles: key.Styles{Key: m.styles.HintKey, Text: m.styles.HintText},
+		Inline: true,
+	}.Render(hints)
+	if message != "" {
+		return message + "\n" + row
 	}
-	b.WriteString(m.footRow())
-	return b.String()
+	return row
 }
 
 // cycleLabelWidth aligns the pill selectors' labels into a column.
@@ -652,31 +683,31 @@ func (m *Model) FocusedRow() (int, bool) {
 	return top, true
 }
 
-// footRow is the bottom line: the submitting indicator while an async submit is
-// in flight, otherwise the form's key hints (which hintRow chooses among).
-func (m *Model) footRow() string {
-	if m.submitting {
-		return m.submitFrame + " " + m.styles.HintText.Render("submitting…")
+func (m *Model) footerContent() (string, []key.Hint) {
+	if !m.Active() {
+		return "", nil
 	}
-	return m.hintRow()
-}
-
-// hintRow is the bottom line: the discard question while confirming, the
-// suggestion bindings while the list is up, else the form's own bindings.
-// Single-letter keys render inline in their description (key.Inline's "(n)ew"
-// style); multi-letter keys fall back to "key desc".
-func (m *Model) hintRow() string {
+	if m.submitting {
+		return m.submitFrame + " " + m.styles.HintText.Render("submitting…"), nil
+	}
+	var message string
+	if m.formErr != "" {
+		message = m.styles.Error.Render(m.formErr)
+	}
 	if m.ac.visible() {
-		return m.renderHints([]key.Hint{
+		return message, []key.Hint{
 			{Key: key.ArrowsVertical, Desc: "choose"},
 			{Key: key.Enter, Desc: "insert"},
 			{Key: key.Esc, Desc: "dismiss"},
-		})
+		}
 	}
 	var hints []key.Hint
-	if m.multiline() {
+	switch {
+	case m.multiline():
 		hints = append(hints, key.Hint{Key: key.CtrlS, Desc: "submit"})
-	} else {
+	case m.focus < len(m.fields)-1:
+		hints = append(hints, key.Hint{Key: key.Enter, Desc: "next"})
+	default:
 		hints = append(hints, key.Hint{Key: key.Enter, Desc: "submit"})
 	}
 	if m.fields[m.focus].isCycle() {
@@ -698,16 +729,7 @@ func (m *Model) hintRow() string {
 		hints = append(hints, key.Hint{Key: key.CtrlE, Desc: "editor"})
 	}
 	hints = append(hints, key.Hint{Key: key.Esc, Desc: "cancel"})
-	return m.renderHints(hints)
-}
-
-func (m *Model) renderHints(hints []key.Hint) string {
-	prefix := " "
-	return key.Renderer{
-		Styles: key.Styles{Key: m.styles.HintKey, Text: m.styles.HintText},
-		Prefix: &prefix,
-		Inline: true,
-	}.Render(hints)
+	return message, hints
 }
 
 // multiline reports whether any field is a textarea, which moves submit from
