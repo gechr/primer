@@ -16,10 +16,10 @@ import (
 	"sync"
 
 	"charm.land/glamour/v2"
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/formatters"
-	"github.com/alecthomas/chroma/v2/lexers"
-	"github.com/alecthomas/chroma/v2/styles"
+	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v3/formatters"
+	"github.com/alecthomas/chroma/v3/lexers"
+	"github.com/alecthomas/chroma/v3/styles"
 	xstrings "github.com/gechr/x/strings"
 )
 
@@ -90,12 +90,10 @@ func diffChroma(text string, dark bool) string {
 	if dark {
 		styleName = "monokai"
 	}
-	chromaStyleMu.Lock()
 	style := styles.Get(styleName)
-	chromaStyleMu.Unlock()
 	formatter := formatters.TTY256
 
-	iterator, err := lexer.Tokenise(nil, text)
+	iterator, err := lexer.Tokenise(text)
 	if err != nil {
 		return text
 	}
