@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/gechr/primer/input"
 	"github.com/stretchr/testify/require"
 )
@@ -161,4 +162,82 @@ func TestAreaSetCursorAtLandsOnWrappedRow(t *testing.T) {
 
 	a.SetCursorAt(0, 2) // back to the first visual row
 	require.Len(t, a.BeforeCursor(), 2)
+}
+
+func TestMouseCaretUsesDisplayCells(t *testing.T) {
+	t.Parallel()
+	const value = "\u53f0e\u0301🧑‍💻1️⃣z"
+	for _, tc := range []struct {
+		col    int
+		before string
+	}{
+		{0, ""},
+		{1, ""},
+		{2, "\u53f0"},
+		{3, "\u53f0e\u0301"},
+		{4, "\u53f0e\u0301"},
+		{5, "\u53f0e\u0301🧑‍💻"},
+		{6, "\u53f0e\u0301🧑‍💻1️⃣"},
+		{7, value},
+		{20, value},
+	} {
+		l := input.NewLine("", "")
+		l.SetValue(value)
+		l.SetCursorAt(tc.col)
+		require.Equal(t, tc.before, l.BeforeCursor(), "line at column %d", tc.col)
+
+		a := input.NewArea("", 30, 2)
+		a.SetValue("first\n" + value)
+		a.SetCursorAt(1, tc.col)
+		require.Equal(t, tc.before, a.BeforeCursor(), "area at column %d", tc.col)
+	}
+}
+
+func TestLineClickInScrolledText(t *testing.T) {
+	t.Parallel()
+	l := input.NewLine("> ", "")
+	l.SetWidth(6)
+	l.SetValue("012345\u53f0xy")
+	require.Equal(t, "> 5\u53f0xy ", ansi.Strip(l.View()))
+	l.SetCursorAt(5) // prompt + one digit + the wide glyph
+	require.Equal(t, "012345\u53f0", l.BeforeCursor())
+
+	l.SetWidth(20)
+	l.SetCursorAt(2) // first text cell after the prompt
+	require.Empty(t, l.BeforeCursor())
+}
+
+func TestAreaClickStaysOnWrappedRow(t *testing.T) {
+	t.Parallel()
+	a := input.NewArea("", 8, 3)
+	a.SetValue("ab \u53f0\u53f0\u53f0 xy")
+	a.SetCursorAt(0, 7)
+	require.Equal(t, 0, a.CursorRow())
+	a.SetCursorAt(1, 2)
+	require.Equal(t, "ab \u53f0", a.BeforeCursor())
+}
+
+func TestLineClickBesideClippedFlag(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		col    int
+		before string
+	}{{0, "a"}, {1, "a"}, {2, "a🇦🇺"}, {3, "a🇦🇺x"}} {
+		l := input.NewLine("", "")
+		l.SetWidth(4)
+		l.SetValue("a🇦🇺xy")
+		require.Equal(t, "🇺xy ", ansi.Strip(l.View()))
+		l.SetCursorAt(tc.col)
+		require.Equal(t, tc.before, l.BeforeCursor())
+	}
+}
+
+func TestAreaVerticalMovementFollowsClick(t *testing.T) {
+	t.Parallel()
+	a := input.NewArea("", 20, 4)
+	a.SetValue("012345\nabcdef\nghijkl")
+	a.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	a.SetCursorAt(0, 2)
+	a.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	require.Equal(t, "ab", a.BeforeCursor())
 }

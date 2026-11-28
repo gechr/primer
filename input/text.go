@@ -1,11 +1,15 @@
 package input
 
 import (
+	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	lg "charm.land/lipgloss/v2"
+	"github.com/rivo/uniseg"
 )
 
 // Line is a single-line input. The zero value is not usable; construct with
@@ -52,6 +56,7 @@ func (l *Line) SetWidth(w int) {
 		w = 1
 	}
 	l.ti.SetWidth(max(1, w-1))
+	l.ti.SetCursor(l.ti.Position()) // Reflow the visible text at the new width.
 }
 
 // BeforeCursor returns the content up to the cursor, for token detection
@@ -75,9 +80,50 @@ func (l *Line) ReplaceBeforeCursor(n int, s string) {
 	l.ti.SetCursor(at)
 }
 
-// SetCursorAt moves the cursor to col, clamped to the content - how a mouse
-// click lands in the field.
-func (l *Line) SetCursorAt(col int) { l.ti.SetCursor(max(0, col)) }
+// SetCursorAt places the caret at a display column in the rendered field.
+func (l *Line) SetCursorAt(col int) {
+	value := l.Value()
+	x := max(0, col-lg.Width(l.ti.Prompt))
+	if width := l.ti.Width(); width > 0 {
+		x = min(x, width)
+	}
+	first := l.firstVisibleRune(value)
+	pos := 0
+	for g := uniseg.NewGraphemes(value); g.Next(); {
+		glyph, width := g.Str(), g.Width()
+		end := pos + utf8.RuneCountInString(glyph)
+		if end > first {
+			// Bubbles can scroll part of a grapheme off the left edge. Count
+			// only the cells still displayed, but place the caret on a boundary.
+			if pos < first {
+				width = uniseg.StringWidth(string([]rune(glyph)[first-pos:]))
+			}
+			if x < width {
+				break
+			}
+			x -= width
+		}
+		pos = end
+	}
+	l.ti.SetCursor(pos)
+}
+
+// firstVisibleRune finds the horizontal scroll origin. On a copy of the
+// widget, positions to its left scroll into view at column zero.
+func (l *Line) firstVisibleRune(value string) int {
+	probe := l.ti
+	if probe.Width() == 0 || uniseg.StringWidth(value) <= probe.Width() {
+		return 0
+	}
+	probe.Prompt = ""
+	probe.SetVirtualCursor(false)
+	probe.Focus()
+	return sort.Search(probe.Position(), func(i int) bool {
+		cursor := probe
+		cursor.SetCursor(i + 1)
+		return cursor.Cursor().X > 0
+	})
+}
 
 // SetSuggestions enables ghost-text autocompletion over the given values:
 // typing a prefix shows the rest faint, and the textinput's accept binding
@@ -184,23 +230,19 @@ func (a *Area) ReplaceBeforeCursor(n int, s string) {
 	a.ta.SetValue(strings.Join(rows, "\n"))
 }
 
-// SetCursorAt moves the cursor to the given display row and column, clamped
-// to the content - how a mouse click lands in the textarea. Rows are walked
-// with CursorDown so soft-wrapped lines land where the eye sees them.
+// SetCursorAt places the caret at a display row and column in the rendered area.
 func (a *Area) SetCursorAt(row, col int) {
-	a.ta.MoveToBegin()
-	for range max(0, row) {
-		a.ta.CursorDown()
+	// A zero-length selection is the widget's native point-to-caret operation.
+	a.ta.BeginSelection(col, row)
+	a.ta.EndSelection()
+	// Padding after a soft-wrapped row belongs to its last grapheme. Bubbles
+	// represents the end of that row as the start of the next one.
+	info := a.ta.LineInfo()
+	target := a.ta.Column()
+	if info.RowOffset > 0 && info.ColumnOffset == 0 && a.ta.PositionAt(0, row).Col < target {
+		target--
 	}
-	// SetCursorColumn addresses the whole logical line, so on a soft-wrapped
-	// row the click lands relative to that row's own start column - clamped
-	// inside the row, or the cursor would spill onto the next one.
-	li := a.ta.LineInfo()
-	end := li.CharWidth
-	if li.RowOffset+1 < li.Height {
-		end = max(0, li.CharWidth-1)
-	}
-	a.ta.SetCursorColumn(li.StartColumn + min(max(0, col), end))
+	a.ta.SetCursorColumn(target) // Vertical navigation should follow the clicked column.
 }
 
 // Update routes a message into the textarea (enter inserts a newline).
