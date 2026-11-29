@@ -15,11 +15,8 @@ type markdownTermRenderer interface {
 	Render(string) (string, error)
 }
 
-var newMarkdownTermRenderer = func(style ansi.StyleConfig, width int) (markdownTermRenderer, error) {
-	return glamour.NewTermRenderer(
-		glamour.WithStyles(style),
-		glamour.WithWordWrap(width),
-	)
+var newMarkdownTermRenderer = func(opts ...glamour.TermRendererOption) (markdownTermRenderer, error) {
+	return glamour.NewTermRenderer(opts...)
 }
 
 // MarkdownOption configures a [MarkdownRenderer].
@@ -30,6 +27,7 @@ type MarkdownOption func(*MarkdownRenderer)
 type MarkdownRenderer struct {
 	mu              sync.Mutex
 	style           ansi.StyleConfig
+	glamourOptions  []glamour.TermRendererOption
 	maxCacheEntries int
 	trimPadding     bool
 	outputs         map[markdownCacheKey]markdownCacheEntry
@@ -66,6 +64,14 @@ func NewMarkdownRenderer(style ansi.StyleConfig, opts ...MarkdownOption) *Markdo
 		r.maxCacheEntries = 1
 	}
 	return r
+}
+
+// WithGlamourOptions applies Glamour options to each per-width renderer.
+// NewMarkdownRenderer supplies the style and Render supplies the width.
+func WithGlamourOptions(opts ...glamour.TermRendererOption) MarkdownOption {
+	return func(r *MarkdownRenderer) {
+		r.glamourOptions = append(r.glamourOptions, opts...)
+	}
 }
 
 // WithMaxCacheEntries caps both rendered-output and per-width glamour renderer
@@ -122,7 +128,11 @@ func (r *MarkdownRenderer) renderLocked(width int, md string) (string, bool) {
 	renderer, ok := r.renderers[width]
 	if !ok {
 		var err error
-		renderer, err = newMarkdownTermRenderer(r.style, width)
+		renderer, err = newMarkdownTermRenderer(
+			glamour.WithOptions(r.glamourOptions...),
+			glamour.WithStyles(r.style),
+			glamour.WithWordWrap(width),
+		)
 		if err != nil {
 			return md, false
 		}

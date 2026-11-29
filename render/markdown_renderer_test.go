@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"charm.land/glamour/v2"
 	gansi "charm.land/glamour/v2/ansi"
 	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/gechr/primer/render"
@@ -28,6 +29,19 @@ func TestMarkdownRendererInvalidatesChangedContent(t *testing.T) {
 	require.NotEmpty(t, second)
 	assert.NotEqual(t, first, second)
 	assert.Equal(t, first, third)
+}
+
+func TestMarkdownRendererGlamourOptions(t *testing.T) {
+	t.Parallel()
+
+	r := render.NewMarkdownRenderer(testMarkdownStyle(),
+		render.WithGlamourOptions(glamour.WithEmoji()),
+		render.WithGlamourOptions(glamour.WithWordWrap(1)),
+	)
+	for _, width := range []int{30, 60} {
+		out := r.Render("greeting", width, "Welcome :wave:")
+		require.Equal(t, "Welcome 👋", strings.TrimSpace(xansi.Strip(out)))
+	}
 }
 
 func TestMarkdownRendererClampsWidth(t *testing.T) {

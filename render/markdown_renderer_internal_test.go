@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"charm.land/glamour/v2"
 	"charm.land/glamour/v2/ansi"
 	"github.com/stretchr/testify/require"
 )
@@ -16,7 +17,7 @@ func (failingMarkdownRenderer) Render(string) (string, error) {
 
 func TestMarkdownRendererFallsBackToRawMarkdownOnError(t *testing.T) {
 	original := newMarkdownTermRenderer
-	newMarkdownTermRenderer = func(ansi.StyleConfig, int) (markdownTermRenderer, error) {
+	newMarkdownTermRenderer = func(...glamour.TermRendererOption) (markdownTermRenderer, error) {
 		return failingMarkdownRenderer{}, nil
 	}
 	t.Cleanup(func() {
